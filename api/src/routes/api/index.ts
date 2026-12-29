@@ -70,6 +70,15 @@ export const toSSE = async function* (events: AsyncIterable<ChatEvent>): AsyncIt
 const api: FastifyPluginAsync = async (fastify, _opts): Promise<void> => {
 	await fastify.register(rateLimitMiddleware);
 
+	const chat = chatService({
+		pg: fastify.pg,
+		groqClient: fastify.groq.client,
+		modelDefault: fastify.groq.options.modelDefault,
+		embedText: fastify.embedding.embedText,
+		logger: fastify.logger,
+		budget: fastify.budget,
+	});
+
 	/**
 	 * Empezar una conversación nueva reinicia el presupuesto de la sesión.
 	 *
@@ -122,15 +131,6 @@ const api: FastifyPluginAsync = async (fastify, _opts): Promise<void> => {
 				},
 			});
 		}
-
-		const chat = chatService({
-			pg: fastify.pg,
-			groqClient: fastify.groq.client,
-			modelDefault: fastify.groq.options.modelDefault,
-			embedText: fastify.embedding.embedText,
-			logger: fastify.logger,
-			budget: fastify.budget,
-		});
 
 		const controller = new AbortController();
 

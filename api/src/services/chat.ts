@@ -3,6 +3,7 @@ import type { FailureTrace, Logger } from "../infrastructure/logging";
 import { findChunksByEmbedding, type QueryClient } from "../repositories/documents";
 import { chatConfig, type GenerationConfig, type HistoryLimits } from "./chat.config";
 import type { EmbedTextFn } from "./embedding";
+import { createFaqResolver, type FaqAnswer } from "./faq";
 import type { SessionBudget } from "./sessionBudget";
 
 export type ChatSource = {
@@ -54,6 +55,7 @@ type CompletionChunk = {
 };
 
 type AskStreamDeps = {
+	resolveFaq?: (question: string) => Promise<FaqAnswer | undefined>;
 	retrieve: (question: string, history?: ChatMessage[]) => Promise<ChatSource[]>;
 	groqClient: Groq;
 	modelDefault: string;
@@ -356,6 +358,7 @@ export const shouldSendReasoningEffort = (
 ): boolean => effort !== "none" && !/^llama-/i.test(model.trim());
 
 export const createAskStream = ({
+	resolveFaq,
 	retrieve,
 	groqClient,
 	modelDefault,
@@ -381,8 +384,13 @@ export const createAskStream = ({
 		const history = trimHistory(rawHistory, historyLimits);
 
 		let sources: ChatSource[];
+		let faq: FaqAnswer | undefined;
+		const startedAt = performance.now();
 		try {
-			sources = await retrieve(question, history);
+			if (signal?.aborted) return;
+			if (rawHistory.length === 0) faq = await resolveFaq?.(question);
+			if (signal?.aborted) return;
+			sources = faq ? faq.sources : await retrieve(question, history);
 		} catch (caught) {
 			// El fallo de la recuperación no lo ve el manejador de errores de Fastify: la
 			// respuesta del stream ya empezó. Se registra aquí, con su clasificación (#146).
@@ -391,8 +399,25 @@ export const createAskStream = ({
 			return;
 		}
 
+		if (signal?.aborted) return;
+		logger?.resolution?.({
+			mode: faq ? "faq" : "rag",
+			...(faq ? { entryId: faq.id } : {}),
+			durationMs: Math.round(performance.now() - startedAt),
+		});
 		// Emit sources + the canonical history so the client can sync.
 		yield { type: "sources", sources, history };
+
+		if (faq) {
+			if (signal?.aborted) return;
+			yield { type: "token", token: faq.answer };
+			if (budget && sessionId) {
+				budget.record(sessionId, 0);
+				logger?.consumption({ sessionId, tokens: 0 });
+			}
+			yield { type: "done" };
+			return;
+		}
 
 		if (sources.length === 0) {
 			yield { type: "done" };
@@ -479,6 +504,7 @@ export const chatService = ({
 	logger,
 	budget,
 }: ChatServiceDeps) => {
+	const resolveFaq = createFaqResolver(pg);
 	const retrieveForQuery = async (query: string): Promise<ChatSource[]> => {
 		const sqlEmbedding = await embedText(query, { purpose: "query" });
 
@@ -520,6 +546,7 @@ export const chatService = ({
 
 	return {
 		askStream: createAskStream({
+			resolveFaq,
 			retrieve,
 			groqClient,
 			modelDefault,

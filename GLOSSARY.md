@@ -297,3 +297,10 @@ en issues, specs o tests.
   atributo booleano `initially-expanded` declara el estado afirmativo, porque en HTML un
   atributo booleano está presente o no está y `initially-collapsed="false"` valdría
   `true`.
+
+## Respuestas aprobadas (#195)
+
+- **Respuesta aprobada** es un texto revisado por Jorge que puede entregarse directamente
+  a una pregunta concreta mientras sus fuentes conserven la versión aprobada.
+- **Variante de pregunta** es una formulación explícitamente aprobada que admite
+  exactamente la misma respuesta completa que la pregunta original.

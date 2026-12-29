@@ -102,3 +102,12 @@ Este archivo refleja el estado real de `docs/api/plan.md`.
 - [x] Endurecer la exposición pública: ráfaga y cuota diaria sobre la misma ruta, tope global, `trustProxy` y timeouts (`docs/specs/api/143-exposicion-publica.md`).
 - [x] Traza por petición con `x-request-id` y nivel configurable, sin cuerpos ni secretos (`docs/specs/api/146-observabilidad-logging.md`).
 - [x] Presupuesto por sesión con `x-session-id`, corte `SESSION_BUDGET_EXCEEDED` y reinicio al empezar conversación (`docs/specs/api/148-presupuesto-por-sesion.md`).
+
+## Respuestas aprobadas — #194
+
+- [x] #195 — Respuesta directa a la pregunta de arquitectura RAG, catálogo versionado,
+  preparación local, comprobación de fuentes, SSE y presupuesto existentes.
+- [ ] #196 — Incorporar las respuestas sobre experiencia y backend, con vigencia de
+  ambas fuentes. Bloqueada por #195.
+
+La especificación vive en [FAQ exacta con respuestas aprobadas](../docs/specs/api/194-faq-exacta-aprobada.md).

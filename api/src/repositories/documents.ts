@@ -120,3 +120,32 @@ export const findChunksByEmbedding = async (
 };
 
 export default documentRepository;
+
+/** Atribución FAQ en una sola instantánea, restringida a las versiones aprobadas. */
+export const findApprovedFaqSources = async (
+	client: QueryClient,
+	sources: readonly { source: string; version: string }[],
+	queryVector: string
+) => {
+	const result = await client.query<{
+		document_id: string;
+		chunk_index: number;
+		title: string;
+		content: string;
+		distance: number;
+	}>(
+		`SELECT matched.*
+   FROM unnest($1::text[], $2::text[]) WITH ORDINALITY AS approved(source, version, position)
+   CROSS JOIN LATERAL (
+    SELECT d.id AS document_id, dc.chunk_index, d.title, dc.content,
+           dc.embedding <=> $3::vector AS distance
+    FROM documents d JOIN document_chunks dc ON dc.document_id = d.id
+    WHERE d.source = approved.source AND d.version = approved.version AND d.is_active = TRUE
+    ORDER BY dc.embedding <=> $3::vector, dc.chunk_index
+    LIMIT 1
+   ) matched
+   ORDER BY approved.position`,
+		[sources.map((source) => source.source), sources.map((source) => source.version), queryVector]
+	);
+	return result.rows.length === sources.length ? result.rows : [];
+};

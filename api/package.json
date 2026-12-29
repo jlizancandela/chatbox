@@ -21,7 +21,8 @@
     "embeddings:fetch": "npm run build:ts && node --env-file-if-exists=.env dist/cli/fetchEmbeddingModel.js",
     "watch:ts": "tsc -w",
     "dev": "npm run build:ts && concurrently -k -p \"[{name}]\" -n \"TypeScript,App\" -c \"yellow.bold,cyan.bold\" \"npm:watch:ts\" \"npm:dev:start\"",
-    "dev:start": "fastify start -a 0.0.0.0 -p 7000 --ignore-watch=.ts$ -w -l warn -P dist/app.js"
+    "dev:start": "fastify start -a 0.0.0.0 -p 7000 --ignore-watch=.ts$ -w -l warn -P dist/app.js",
+    "faq:prepare": "npm run build:ts && node --env-file-if-exists=.env dist/cli/prepareFaq.js"
   },
   "keywords": [],
   "author": "",

@@ -76,6 +76,13 @@ const logging: FastifyPluginAsync<AppOptions> = async (fastify, opts) => {
 	 * (#146).
 	 */
 	const logger: Logger = {
+		resolution: (trace) => {
+			if (injected) {
+				injected.resolution?.(trace);
+				return;
+			}
+			fastify.log.info({ ...trace, msg: "answer resolved" });
+		},
 		request: (trace) => {
 			if (injected) {
 				injected.request(trace);

@@ -560,3 +560,53 @@ el proveedor de verdad a propósito, `API_TEST_ALLOW_NETWORK=1`.
 | `pnpm db:migrate` | Aplica migraciones pendientes. |
 | `pnpm ingest <archivos>` | Ingresa uno o más archivos desde `ingest/`. |
 | `pnpm embeddings:fetch` | Descarga el modelo de embeddings en `EMBEDDING_CACHE_DIR`. |
+
+## Respuestas aprobadas
+
+La primera pregunta sugerida del widget puede contestarse directamente con el texto
+aprobado de arquitectura RAG. El catálogo vive en `src/services/faqCatalog.ts` y
+el artefacto revisado en `src/services/faq.prepared.json`. Las otras dos preguntas
+siguen el RAG hasta completar #196. Véase la [especificación](../docs/specs/api/194-faq-exacta-aprobada.md).
+
+La coincidencia exige historial recibido vacío. Se ignoran mayúsculas, espacios
+repetidos y signos de interrogación, conservando tildes, palabras y el resto de
+puntuación. Las variantes deben aprobarse expresamente. No se usa similitud para
+elegir una respuesta preparada.
+
+Un acierto evita inferencia y llamadas a Groq durante la petición. El modelo local
+sigue cargándose al arrancar. La atribución consulta fragmentos reales y calcula
+distancias con el vector canónico preparado, conservando el contrato del widget.
+Los límites globales y de sesión se mantienen. El turno suma cero tokens y un turno
+cuando hay identificador de sesión.
+
+### Preparar y revisar el catálogo
+
+1. Revisar la pregunta, el texto aprobado, sus variantes y la lista de fuentes en
+   el catálogo. Las fuentes se leen de `ingest/`, igual que en la ingesta.
+2. Tener disponible el modelo local mediante el procedimiento de embeddings ya
+   documentado. Desde `api/`, generar un candidato en un archivo nuevo.
+
+   ```bash
+   pnpm faq:prepare /tmp/chatbox-faq-candidato.json
+   ```
+
+   El comando no usa PostgreSQL ni Groq, no descarga modelos y no sobrescribe
+   archivos existentes. Genera un vector real por pregunta canónica y fija las
+   versiones de las fuentes, la definición aprobada y las firmas de configuración.
+3. Revisar el texto del catálogo contra todas las fuentes del candidato y revisar
+   el diff de ambos. Generar un candidato no aprueba los cambios de contenido.
+4. Tras la revisión, copiar el candidato a `src/services/faq.prepared.json`, ejecutar
+   `pnpm test` y `pnpm lint`, y versionar el catálogo y su artefacto juntos.
+5. Desplegar mediante el flujo habitual. Las versiones de los documentos ingeridos
+   deben corresponder a las del artefacto. El arranque nunca adopta nuevas versiones
+   ni genera candidatos automáticamente.
+
+Si cambia una fuente, desaparece, se desactiva o cambia la configuración de embeddings,
+la entrada deja de utilizarse y la petición continúa por el RAG. Para reactivarla se
+revisa el contenido y se repite la preparación. Cambiar la definición también exige
+un artefacto nuevo. Los duplicados normalizados entre entradas impiden el arranque.
+
+Los registros `answer resolved` distinguen los recorridos `faq` y `rag`, incluyen
+duración y, en un acierto FAQ, el identificador de entrada. Permiten contar las
+llamadas evitadas sin registrar las preguntas ni las respuestas. No representan
+una garantía de entrega cuando el visitante se desconecta durante el envío.
