@@ -5,11 +5,11 @@ import { test } from "node:test";
 import { Pool } from "pg";
 import type { AppDependencies } from "../../src/dependencies";
 import preparedFaq from "../../src/services/faq.prepared.json";
-import { build, fakeGroq, parseSSE, testDependencies } from "../helper";
+import { build, fakeGroq, parseSSE, type TestContext, testDependencies } from "../helper";
 
 // La atribución utiliza documentos con el nombre real en un esquema exclusivo del test.
 // No cambia versiones del corpus que pueda existir en la base de desarrollo.
-test("la FAQ atribuye distancias reales y vuelve a RAG al perder vigencia su fuente", async (t) => {
+const isolatedPool = async (t: TestContext): Promise<Pool> => {
 	const schema = `faq_${randomUUID().replaceAll("-", "")}`;
 	const pool = new Pool({
 		connectionString: process.env.DATABASE_URL,
@@ -21,6 +21,11 @@ test("la FAQ atribuye distancias reales y vuelve a RAG al perder vigencia su fue
 		await pool.end();
 	});
 	await pool.query(await readFile("database/migrations/001_initial_schema.sql", "utf8"));
+	return pool;
+};
+
+test("la FAQ atribuye distancias reales y vuelve a RAG al perder vigencia su fuente", async (t) => {
+	const pool = await isolatedPool(t);
 	const approved = preparedFaq[0];
 	const ref = approved.sources[0];
 	const vector = approved.queryVector;
@@ -81,3 +86,154 @@ test("la FAQ atribuye distancias reales y vuelve a RAG al perder vigencia su fue
 		assert.ok(!(await ask()).body.includes("Este chat combina"));
 	}
 });
+
+const multiSourceCases = [
+	{
+		id: "experiencia-typescript-react",
+		question: "¿Qué experiencia y proyectos tiene Jorge en TypeScript y React?",
+	},
+	{
+		id: "competencias-bases-datos-backend",
+		question: "¿Cuáles son sus competencias en bases de datos y backend?",
+	},
+];
+
+for (const { id, question } of multiSourceCases) {
+	test(`${id} conserva ambas fuentes y deja de ser elegible si cualquiera cambia`, async (t) => {
+		const pool = await isolatedPool(t);
+		const artifact = preparedFaq.find((entry) => entry.id === id);
+		assert.ok(artifact);
+		const refs = artifact.sources;
+		assert.deepEqual(
+			refs.map((ref) => ref.source),
+			["curriculum-jorge-lizan.md", "informe-github-jlizancandela.md"]
+		);
+
+		// Vectores de fragmento sintéticos: dos ejes opuestos en la dimensión de
+		// mayor magnitud del vector preparado. Sus distancias coseno se conocen
+		// analíticamente (1 ± |componente|). No se invoca ningún modelo.
+		const query = JSON.parse(artifact.queryVector) as number[];
+		const axis = query.reduce(
+			(best, component, index) => (Math.abs(component) > Math.abs(query[best]) ? index : best),
+			0
+		);
+		const component = Math.abs(query[axis]);
+		const near = query.map((_, index) => (index === axis ? Math.sign(query[axis]) : 0));
+		const far = near.map((value) => -value);
+		const titles = ["Currículum", "Informe de GitHub"];
+		const contents = ["Fragmento del currículum", "Fragmento del informe"];
+		const insert = async (index: number): Promise<string> => {
+			const ref = refs[index];
+			const { rows } = await pool.query<{ id: string }>(
+				"INSERT INTO documents (source, version, title, content) VALUES ($1, $2, $3, $4) RETURNING id",
+				[ref.source, ref.version, titles[index], contents[index]]
+			);
+			const documentId = rows[0].id;
+			// Seis fragmentos más cercanos en la primera fuente bastan para
+			// expulsar la segunda si se aplicase un topK global de cinco.
+			for (let chunk = 0; chunk < (index === 0 ? 6 : 1); chunk++) {
+				await pool.query(
+					"INSERT INTO document_chunks (document_id, chunk_index, content, embedding) VALUES ($1, $2, $3, $4::vector)",
+					[documentId, chunk, contents[index], JSON.stringify(index === 0 ? near : far)]
+				);
+			}
+			return documentId;
+		};
+		const ids = [await insert(0), await insert(1)];
+		const unrelated = await pool.query<{ id: string }>(
+			"INSERT INTO documents (source, version, title, content) VALUES ('ajeno.md', 'other', 'Ajeno', 'Ajeno') RETURNING id"
+		);
+		await pool.query(
+			"INSERT INTO document_chunks (document_id, chunk_index, content, embedding) VALUES ($1, 0, 'Ajeno', $2::vector)",
+			[unrelated.rows[0].id, JSON.stringify(near)]
+		);
+
+		let embeddingCalls = 0;
+		const app = await build(
+			t,
+			testDependencies({
+				pg: pool as unknown as AppDependencies["pg"],
+				embedContent: async () => {
+					embeddingCalls++;
+					return near;
+				},
+				groqClient: fakeGroq(["Respuesta RAG"]).client,
+			})
+		);
+		const ask = async () => {
+			const response = await app.inject({
+				method: "POST",
+				url: "/api/chat",
+				payload: { question },
+			});
+			assert.equal(response.statusCode, 200);
+			return parseSSE(response.body);
+		};
+		const assertDirect = async () => {
+			const previousCalls = embeddingCalls;
+			const frames = await ask();
+			assert.deepEqual(
+				frames.map(({ event }) => event),
+				["sources", "token", "done"]
+			);
+			assert.notDeepEqual(frames[1].data, { token: "Respuesta RAG" });
+			const { sources } = frames[0].data as {
+				sources: {
+					documentId: string;
+					chunkIndex: number;
+					title: string;
+					content: string;
+					distance: number;
+				}[];
+			};
+			assert.equal(sources.length, 2);
+			assert.deepEqual(
+				sources.map(({ documentId, chunkIndex, title, content }) => ({
+					documentId,
+					chunkIndex,
+					title,
+					content,
+				})),
+				ids.map((documentId, index) => ({
+					documentId,
+					chunkIndex: 0,
+					title: titles[index],
+					content: contents[index],
+				}))
+			);
+			assert.ok(Math.abs(sources[0].distance - (1 - component)) < 0.000001);
+			assert.ok(Math.abs(sources[1].distance - (1 + component)) < 0.000001);
+			assert.equal(embeddingCalls, previousCalls);
+		};
+		const assertFallback = async () => {
+			const previousCalls = embeddingCalls;
+			const frames = await ask();
+			assert.deepEqual(
+				frames.map(({ event }) => event),
+				["sources", "token", "done"]
+			);
+			assert.deepEqual(frames[1].data, { token: "Respuesta RAG" });
+			assert.equal(embeddingCalls, previousCalls + 1);
+		};
+		await assertDirect();
+		for (const [index, ref] of refs.entries()) {
+			await pool.query("UPDATE documents SET version = 'changed' WHERE id = $1", [ids[index]]);
+			await assertFallback();
+			await pool.query("UPDATE documents SET version = $2 WHERE id = $1", [
+				ids[index],
+				ref.version,
+			]);
+			await assertDirect();
+
+			await pool.query("UPDATE documents SET is_active = FALSE WHERE id = $1", [ids[index]]);
+			await assertFallback();
+			await pool.query("UPDATE documents SET is_active = TRUE WHERE id = $1", [ids[index]]);
+			await assertDirect();
+
+			await pool.query("DELETE FROM documents WHERE id = $1", [ids[index]]);
+			await assertFallback();
+			ids[index] = await insert(index);
+			await assertDirect();
+		}
+	});
+}

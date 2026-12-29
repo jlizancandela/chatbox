@@ -3,7 +3,12 @@ import { test } from "node:test";
 import { embeddingService } from "../../src/services/embedding";
 import { QUERY_PROMPT } from "../../src/services/embedding.config";
 import { createFaqResolver } from "../../src/services/faq";
-import { faqEntries } from "../../src/services/faqCatalog";
+import preparedFaq from "../../src/services/faq.prepared.json";
+import {
+	faqEntries,
+	normalizeFaqQuestion,
+	validateFaqEntries,
+} from "../../src/services/faqCatalog";
 import { prepareFaqCatalog } from "../../src/services/prepareFaq";
 import { fakePg } from "../helper";
 import { vectorOf } from "../vector";
@@ -11,6 +16,32 @@ import { vectorOf } from "../vector";
 const entry = faqEntries[0];
 const read = async () => "Fuente revisada";
 const embed = embeddingService(async () => vectorOf()).embedText;
+
+test("el catálogo y sus artefactos contienen exactamente las tres preguntas del widget", () => {
+	assert.deepEqual(
+		faqEntries.map(({ question }) => question),
+		[
+			"¿Cómo funciona la arquitectura RAG de este chatbox?",
+			"¿Qué experiencia y proyectos tiene Jorge en TypeScript y React?",
+			"¿Cuáles son sus competencias en bases de datos y backend?",
+		]
+	);
+	assert.ok(faqEntries.every(({ variants }) => variants.length === 0));
+	assert.equal(new Set(faqEntries.map(({ question }) => normalizeFaqQuestion(question))).size, 3);
+	assert.doesNotThrow(() => validateFaqEntries(faqEntries));
+	assert.deepEqual(
+		faqEntries.map(({ sources }) => sources),
+		[
+			["informe-github-jlizancandela.md"],
+			["curriculum-jorge-lizan.md", "informe-github-jlizancandela.md"],
+			["curriculum-jorge-lizan.md", "informe-github-jlizancandela.md"],
+		]
+	);
+	assert.deepEqual(
+		preparedFaq.map(({ id }) => id),
+		faqEntries.map(({ id }) => id)
+	);
+});
 
 test("la preparación produce un candidato reproducible con el prefijo de consulta", async () => {
 	let input = "";

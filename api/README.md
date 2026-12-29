@@ -563,10 +563,22 @@ el proveedor de verdad a propósito, `API_TEST_ALLOW_NETWORK=1`.
 
 ## Respuestas aprobadas
 
-La primera pregunta sugerida del widget puede contestarse directamente con el texto
-aprobado de arquitectura RAG. El catálogo vive en `src/services/faqCatalog.ts` y
-el artefacto revisado en `src/services/faq.prepared.json`. Las otras dos preguntas
-siguen el RAG hasta completar #196. Véase la [especificación](../docs/specs/api/194-faq-exacta-aprobada.md).
+Las tres preguntas sugeridas del widget pueden contestarse directamente con sus
+textos aprobados. El catálogo vive en `src/services/faqCatalog.ts` y el artefacto
+revisado en `src/services/faq.prepared.json`. Véase la
+[especificación](../docs/specs/api/194-faq-exacta-aprobada.md).
+
+| Entrada | Pregunta canónica | Fuentes exigidas |
+| --- | --- | --- |
+| `arquitectura-rag` | ¿Cómo funciona la arquitectura RAG de este chatbox? | Informe de GitHub |
+| `experiencia-typescript-react` | ¿Qué experiencia y proyectos tiene Jorge en TypeScript y React? | Currículum e informe de GitHub |
+| `competencias-bases-datos-backend` | ¿Cuáles son sus competencias en bases de datos y backend? | Currículum e informe de GitHub |
+
+Las tres listas de variantes están vacías. Las entradas de experiencia y backend
+exigen todas sus fuentes vigentes: se atribuye un fragmento real de cada una
+sin un límite global que pueda dejar fuera el currículum o el informe. Si solo
+una de ellas cambia, se desactiva o desaparece, la petición continúa por el
+RAG sin servir una respuesta aprobada parcial.
 
 La coincidencia exige historial recibido vacío. Se ignoran mayúsculas, espacios
 repetidos y signos de interrogación, conservando tildes, palabras y el resto de
@@ -594,7 +606,10 @@ cuando hay identificador de sesión.
    archivos existentes. Genera un vector real por pregunta canónica y fija las
    versiones de las fuentes, la definición aprobada y las firmas de configuración.
 3. Revisar el texto del catálogo contra todas las fuentes del candidato y revisar
-   el diff de ambos. Generar un candidato no aprueba los cambios de contenido.
+   el diff de ambos. Para una entrada nueva, comprobar sus referencias a cada
+   documento aprobado, la versión y las firmas de los embeddings; no aceptar un
+   candidato que cambie una entrada ya aprobada sin revisar el cambio. Generar un
+   candidato no aprueba los cambios de contenido.
 4. Tras la revisión, copiar el candidato a `src/services/faq.prepared.json`, ejecutar
    `pnpm test` y `pnpm lint`, y versionar el catálogo y su artefacto juntos.
 5. Desplegar mediante el flujo habitual. Las versiones de los documentos ingeridos
