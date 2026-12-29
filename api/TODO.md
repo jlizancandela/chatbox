@@ -107,7 +107,7 @@ Este archivo refleja el estado real de `docs/api/plan.md`.
 
 - [x] #195 — Respuesta directa a la pregunta de arquitectura RAG, catálogo versionado,
   preparación local, comprobación de fuentes, SSE y presupuesto existentes.
-- [ ] #196 — Incorporar las respuestas sobre experiencia y backend, con vigencia de
-  ambas fuentes. Bloqueada por #195.
+- [x] #196 — Incorporar las respuestas sobre experiencia y backend, con vigencia de
+  ambas fuentes, artefactos preparados y pruebas de atribución e invalidación.
 
 La especificación vive en [FAQ exacta con respuestas aprobadas](../docs/specs/api/194-faq-exacta-aprobada.md).
