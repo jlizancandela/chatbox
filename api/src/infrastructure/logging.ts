@@ -84,7 +84,15 @@ export type FailureTrace = {
 	sessionId?: string;
 };
 
+export type ResolutionTrace = {
+	mode: "faq" | "rag";
+	entryId?: string;
+	durationMs: number;
+};
+
 export type Logger = {
+	/** Recorrido de respuesta, sin contenido de la conversación. */
+	resolution?: (trace: ResolutionTrace) => void;
 	/** La traza de una petición que terminó. */
 	request: (trace: RequestTrace) => void;
 	/** El consumo de un turno. */
