@@ -3,7 +3,7 @@ import { test } from "node:test";
 import "../../src/plugins/session-budget";
 import { GLOBAL_MAX } from "../../src/middleware/rate-limit";
 import { chatConfig } from "../../src/services/chat.config";
-import { build, fakeGroq, fakePg, parseSSE, testDependencies } from "../helper";
+import { build, fakeGroq, fakePg, parseSSE, type TestContext, testDependencies } from "../helper";
 
 const question = "¿Cómo funciona la arquitectura RAG de este chatbox?";
 const answer = `Este chat combina búsqueda documental y generación de respuestas. Su API utiliza Fastify y TypeScript.
@@ -86,18 +86,21 @@ const multiSourceFaqs = [
 	{ name: "backend", canonical: backendQuestion, approvedAnswer: backendAnswer },
 ];
 
+const buildMultiSourceFaqApp = (t: TestContext) =>
+	build(
+		t,
+		testDependencies({
+			pg: fakePg([curriculumSource, source]),
+			embedContent: async () => {
+				throw new Error("No debe generar embeddings");
+			},
+			groqClient: fakeGroq([], { failWith: new Error("No debe llamar a Groq") }).client,
+		})
+	);
+
 for (const { name, canonical, approvedAnswer } of multiSourceFaqs) {
 	test(`la pregunta de ${name} recibe el texto aprobado con ambas fuentes y sin proveedores`, async (t) => {
-		const app = await build(
-			t,
-			testDependencies({
-				pg: fakePg([curriculumSource, source]),
-				embedContent: async () => {
-					throw new Error("No debe generar embeddings");
-				},
-				groqClient: fakeGroq([], { failWith: new Error("No debe llamar a Groq") }).client,
-			})
-		);
+		const app = await buildMultiSourceFaqApp(t);
 		const response = await app.inject({
 			method: "POST",
 			url: "/api/chat",
@@ -135,16 +138,7 @@ for (const { name, canonical, approvedAnswer } of multiSourceFaqs) {
 
 for (const { name, canonical, approvedAnswer } of multiSourceFaqs) {
 	test(`la normalización permite la pregunta de ${name} y cada acierto cuenta un turno sin tokens`, async (t) => {
-		const app = await build(
-			t,
-			testDependencies({
-				pg: fakePg([curriculumSource, source]),
-				embedContent: async () => {
-					throw new Error("Embedding inesperado");
-				},
-				groqClient: fakeGroq([], { failWith: new Error("Groq inesperado") }).client,
-			})
-		);
+		const app = await buildMultiSourceFaqApp(t);
 		const sessionId = `faq-${name}`;
 		const response = await app.inject({
 			method: "POST",

@@ -120,26 +120,44 @@ for (const { id, question } of multiSourceCases) {
 		const component = Math.abs(query[axis]);
 		const near = query.map((_, index) => (index === axis ? Math.sign(query[axis]) : 0));
 		const far = near.map((value) => -value);
-		const titles = ["Currículum", "Informe de GitHub"];
-		const contents = ["Fragmento del currículum", "Fragmento del informe"];
-		const insert = async (index: number): Promise<string> => {
-			const ref = refs[index];
+		const fixtures = [
+			{
+				ref: refs[0],
+				title: "Currículum",
+				content: "Fragmento del currículum",
+				embedding: near,
+				chunkCount: 6,
+				documentId: "",
+			},
+			{
+				ref: refs[1],
+				title: "Informe de GitHub",
+				content: "Fragmento del informe",
+				embedding: far,
+				chunkCount: 1,
+				documentId: "",
+			},
+		];
+		const insert = async (fixture: (typeof fixtures)[number]): Promise<string> => {
+			const { ref, title, content, embedding, chunkCount } = fixture;
 			const { rows } = await pool.query<{ id: string }>(
 				"INSERT INTO documents (source, version, title, content) VALUES ($1, $2, $3, $4) RETURNING id",
-				[ref.source, ref.version, titles[index], contents[index]]
+				[ref.source, ref.version, title, content]
 			);
 			const documentId = rows[0].id;
 			// Seis fragmentos más cercanos en la primera fuente bastan para
 			// expulsar la segunda si se aplicase un topK global de cinco.
-			for (let chunk = 0; chunk < (index === 0 ? 6 : 1); chunk++) {
+			for (let chunk = 0; chunk < chunkCount; chunk++) {
 				await pool.query(
 					"INSERT INTO document_chunks (document_id, chunk_index, content, embedding) VALUES ($1, $2, $3, $4::vector)",
-					[documentId, chunk, contents[index], JSON.stringify(index === 0 ? near : far)]
+					[documentId, chunk, content, JSON.stringify(embedding)]
 				);
 			}
 			return documentId;
 		};
-		const ids = [await insert(0), await insert(1)];
+		for (const fixture of fixtures) {
+			fixture.documentId = await insert(fixture);
+		}
 		const unrelated = await pool.query<{ id: string }>(
 			"INSERT INTO documents (source, version, title, content) VALUES ('ajeno.md', 'other', 'Ajeno', 'Ajeno') RETURNING id"
 		);
@@ -194,11 +212,11 @@ for (const { id, question } of multiSourceCases) {
 					title,
 					content,
 				})),
-				ids.map((documentId, index) => ({
+				fixtures.map(({ documentId, title, content }) => ({
 					documentId,
 					chunkIndex: 0,
-					title: titles[index],
-					content: contents[index],
+					title,
+					content,
 				}))
 			);
 			assert.ok(Math.abs(sources[0].distance - (1 - component)) < 0.000001);
@@ -216,23 +234,27 @@ for (const { id, question } of multiSourceCases) {
 			assert.equal(embeddingCalls, previousCalls + 1);
 		};
 		await assertDirect();
-		for (const [index, ref] of refs.entries()) {
-			await pool.query("UPDATE documents SET version = 'changed' WHERE id = $1", [ids[index]]);
+		for (const fixture of fixtures) {
+			await pool.query("UPDATE documents SET version = 'changed' WHERE id = $1", [
+				fixture.documentId,
+			]);
 			await assertFallback();
 			await pool.query("UPDATE documents SET version = $2 WHERE id = $1", [
-				ids[index],
-				ref.version,
+				fixture.documentId,
+				fixture.ref.version,
 			]);
 			await assertDirect();
 
-			await pool.query("UPDATE documents SET is_active = FALSE WHERE id = $1", [ids[index]]);
+			await pool.query("UPDATE documents SET is_active = FALSE WHERE id = $1", [
+				fixture.documentId,
+			]);
 			await assertFallback();
-			await pool.query("UPDATE documents SET is_active = TRUE WHERE id = $1", [ids[index]]);
+			await pool.query("UPDATE documents SET is_active = TRUE WHERE id = $1", [fixture.documentId]);
 			await assertDirect();
 
-			await pool.query("DELETE FROM documents WHERE id = $1", [ids[index]]);
+			await pool.query("DELETE FROM documents WHERE id = $1", [fixture.documentId]);
 			await assertFallback();
-			ids[index] = await insert(index);
+			fixture.documentId = await insert(fixture);
 			await assertDirect();
 		}
 	});
